@@ -142,18 +142,26 @@ class Chunker:
     def _parse_chunk_response(self, response_text: str) -> List[Chunk]:
         """Parse the LLM response into Chunk objects"""
         try:
-            # Extract JSON from response
-            start_idx = response_text.find('{')
-            end_idx = response_text.rfind('}') + 1
-            
-            if start_idx == -1 or end_idx == 0:
-                raise ValueError("No JSON found in response")
-            
-            json_str = response_text[start_idx:end_idx]
-            data = json.loads(json_str)
-            
+            # First attempt: try parsing entire response directly
+            try:
+                data = json.loads(response_text)
+            except json.JSONDecodeError:
+                # Fallback: extract substring between first { and last }
+                start_idx = response_text.find('{')
+                end_idx = response_text.rfind('}') + 1
+
+                if start_idx == -1 or end_idx <= start_idx:
+                    raise ValueError("No valid JSON object found in response")
+
+                json_str = response_text[start_idx:end_idx]
+                data = json.loads(json_str)
+
+            # Validate expected structure
+            if "chunks" not in data or not isinstance(data["chunks"], list):
+                raise ValueError("Invalid JSON structure: 'chunks' missing or not a list")
+
             chunks = []
-            for chunk_data in data.get('chunks', []):
+            for chunk_data in data["chunks"]:
                 chunk = Chunk(
                     title=chunk_data.get('title', 'Untitled'),
                     content=chunk_data.get('content', ''),
@@ -163,9 +171,9 @@ class Chunker:
                     chunk_id=f"chunk_{len(chunks)}"
                 )
                 chunks.append(chunk)
-            
+
             return chunks
-            
+
         except Exception as e:
             print(f"Error parsing chunk response: {e}")
             return []
