@@ -1,7 +1,7 @@
 """
 Transcript chunking module using Google Gemini for intelligent segmentation.
 """
-
+import re
 import os
 import json
 import google.generativeai as genai
@@ -92,7 +92,12 @@ class Chunker:
             prompt = self._create_prompt(transcript)
             
             # Get response from Gemini
-            response = self.model.generate_content(prompt)
+            response = self.model.generate_content(
+    prompt,
+    generation_config={
+        "response_mime_type": "application/json"
+    }
+)
             
             # Parse response
             chunks = self._parse_chunk_response(response.text)
@@ -143,8 +148,7 @@ class Chunker:
         """Parse the LLM response into Chunk objects"""
         try:
             # Extract JSON from response
-            start_idx = response_text.find('{')
-            end_idx = response_text.rfind('}') + 1
+            data = json.loads(response_text)
             
             if start_idx == -1 or end_idx == 0:
                 raise ValueError("No JSON found in response")
@@ -167,30 +171,44 @@ class Chunker:
             return chunks
             
         except Exception as e:
-            print(f"Error parsing chunk response: {e}")
-            return []
+          print(f"Error parsing chunk response: {e}")
+         raise e
 
     def _fallback_chunking(self, transcript: str) -> List[Chunk]:
-        """Fallback chunking method using simple text splitting"""
-        words = transcript.split()
-        chunks = []
-        chunk_size = self.max_tokens
-        
-        for i in range(0, len(words), chunk_size):
-            chunk_words = words[i:i + chunk_size]
-            chunk_text = ' '.join(chunk_words)
-            
+    import re
+
+    sentences = re.split(r'(?<=[.!?])\s+', transcript)
+    chunks = []
+    current_chunk = ""
+    chunk_size = self.max_tokens
+
+    for sentence in sentences:
+        if len(current_chunk.split()) + len(sentence.split()) > chunk_size:
             chunk = Chunk(
                 title=f"Chunk {len(chunks) + 1}",
-                content=chunk_text,
+                content=current_chunk.strip(),
                 keywords=[],
                 named_entities=[],
                 timestamp_range="",
                 chunk_id=f"fallback_chunk_{len(chunks)}"
             )
             chunks.append(chunk)
-        
-        return chunks
+            current_chunk = sentence
+        else:
+            current_chunk += " " + sentence
+
+    if current_chunk.strip():
+        chunk = Chunk(
+            title=f"Chunk {len(chunks) + 1}",
+            content=current_chunk.strip(),
+            keywords=[],
+            named_entities=[],
+            timestamp_range="",
+            chunk_id=f"fallback_chunk_{len(chunks)}"
+        )
+        chunks.append(chunk)
+
+    return chunks
 
     def get_embeddings(self, text: str) -> List[float]:
         """Get embeddings for text using sentence transformer"""
