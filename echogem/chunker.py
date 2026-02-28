@@ -143,14 +143,19 @@ class Chunker:
         """Parse the LLM response into Chunk objects"""
         try:
             # Extract JSON from response
-            start_idx = response_text.find('{')
-            end_idx = response_text.rfind('}') + 1
-            
-            if start_idx == -1 or end_idx == 0:
-                raise ValueError("No JSON found in response")
-            
-            json_str = response_text[start_idx:end_idx]
-            data = json.loads(json_str)
+            # First trying direct JSON parsing (for JSON mode support)
+            try:
+                data = json.loads(response_text)
+            except json.JSONDecodeError:
+                # Fallback to original extraction logic
+                start_idx = response_text.find('{')
+                end_idx = response_text.rfind('}') + 1
+
+                if start_idx == -1 or end_idx <= start_idx:
+                    raise ValueError("No JSON found in response")
+
+                json_str = response_text[start_idx:end_idx]
+                data = json.loads(json_str)
             
             chunks = []
             for chunk_data in data.get('chunks', []):
