@@ -29,7 +29,7 @@ def main():
         print("  py -m echogem.cli process your_transcript.txt")
         return
     
-    print(f"✅ Found usage cache: {usage_cache_path}")
+    print(f"✅ Found Usage Cache: {usage_cache_path}")
     
     # Create visualizer
     print("\n🚀 Creating graph visualizer...")
