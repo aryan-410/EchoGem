@@ -5,12 +5,9 @@ Vector database operations for storing and retrieving transcript chunks.
 import os
 import json
 import hashlib
-import time
-import uuid
 from typing import List, Optional, Dict, Any, Tuple
 from datetime import datetime, timezone
 import pinecone
-from sentence_transformers import SentenceTransformer
 from .models import Chunk
 from .usage_cache import UsageCache
 
@@ -167,8 +164,7 @@ class ChunkVectorDB:
             chunk: Chunk object to add
         """
         # Generate chunk ID if not present (do this first to avoid scope issues)
-        chunk_id = chunk.chunk_id or str(uuid.uuid4())
-        
+       chunk_id = chunk.chunk_id or hashlib.sha256(chunk.content.encode("utf-8")).hexdigest()
         try:
             # Clean and preprocess the text content
             cleaned_content = self._clean_text_for_encoding(chunk.content)
@@ -275,95 +271,73 @@ class ChunkVectorDB:
             return None
 
     def clear(self) -> None:
-        """
-        Clear all data from the vector database.
-        
-        This will delete all vectors from the Pinecone index.
-        Use with caution as this will delete all stored data.
-        """
-        try:
-            # Delete all vectors from the index
-            self.index.delete(delete_all=True, namespace="chunks")
-            print("✅ Vector database cleared successfully")
-        except Exception as e:
-            print(f"❌ Error clearing vector database: {e}")
-            raise
+    """
+    Clear all data from the vector database.
+    """
+    try:
+        self.index.delete(delete_all=True, namespace="chunks")
+        print("Vector database cleared successfully")
+    except Exception as e:
+        print(f"Error clearing vector database: {e}")
+        raise
 
     def vectorize_chunks(self, chunks: List[Chunk]) -> None:
-        """
-        Convert chunks to vectors and store in Pinecone
-        
-        Args:
-            chunks: List of chunks to vectorize
-        """
-        if not chunks:
-            print("No chunks to vectorize")
-            return
+    """
+    Convert chunks to vectors and store them in Pinecone using batch embedding.
+    """
 
-        texts = [c.content for c in chunks]
-        print(f"Generating embeddings for {len(texts)} chunks...")
-        
-        # Generate embeddings
-        embeddings = []
-        for i, text in enumerate(texts):
-            try:
-                # Clean and preprocess the text
-                cleaned_text = self._clean_text_for_encoding(text)
-                try:
-                    embedding = self.embedding_model.encode(cleaned_text).tolist()
-                    embeddings.append(embedding)
-                except Exception as encode_error:
-                    # Silent fallback - no error message
-                    # Use a fallback embedding with small random values
-                    import random
-                    fallback_embedding = [random.uniform(-0.1, 0.1) for _ in range(self.dimension)]
-                    embeddings.append(fallback_embedding)
-                
-                if (i + 1) % 10 == 0:
-                    print(f"  Processed {i + 1}/{len(texts)} chunks")
-            except Exception as e:
-                print(f"Error processing chunk {i}: {e}")
-                # Use zero vector as fallback
-                embeddings.append([0.0] * self.dimension)
+    if not chunks:
+        print("[VectorDB] No chunks to vectorize")
+        return
 
-        # Prepare vectors for Pinecone
-        vectors = []
-        for chunk, vec in zip(chunks, embeddings):
-            vec = list(map(float, vec))
-            
-            # Generate chunk ID if not present
-            chunk_id = chunk.chunk_id or str(uuid.uuid4())
-            
-            vectors.append({
-                "id": chunk_id,
-                "values": vec,
-                "metadata": {
-                    "chunk_text": chunk.content,
-                    "title": chunk.title,
-                    "keywords": json.dumps(chunk.keywords),
-                    "named_entities": json.dumps(chunk.named_entities),
-                    "timestamp_range": chunk.timestamp_range,
-                    "entropy": self.entropy(chunk.content),
-                },
-            })
+    print(f"[VectorDB] Generating embeddings for {len(chunks)} chunks")
 
-        # Upsert to Pinecone
-        print(f"Upserting {len(vectors)} vectors to Pinecone...")
-        try:
-            resp = self.index.upsert(vectors=vectors, namespace="chunks")
-            print(f"Upsert successful: {resp}")
-            
-            # Wait for index to update
-            time.sleep(15)
-            
-            # Show stats
-            stats = self.index.describe_index_stats(namespace="chunks")
-            print(f"Index stats: {stats}")
-            
-        except Exception as e:
-            print(f"Upsert failed: {e}")
-            raise
+    try:
+        cleaned_texts = [
+            self._clean_text_for_encoding(chunk.content)
+            for chunk in chunks
+        ]
 
+        embeddings = self.embedding_model.encode(
+            cleaned_texts,
+            batch_size=32,
+            show_progress_bar=True
+        ).tolist()
+
+    except Exception as e:
+        print(f"[VectorDB] Embedding generation failed: {e}")
+        embeddings = [[0.0] * self.dimension for _ in chunks]
+
+    vectors = []
+
+    for chunk, embedding in zip(chunks, embeddings):
+
+        chunk_id = chunk.chunk_id or hashlib.sha256(
+            chunk.content.encode("utf-8")
+        ).hexdigest()
+
+        vectors.append({
+            "id": chunk_id,
+            "values": list(map(float, embedding)),
+            "metadata": {
+                "chunk_text": chunk.content,
+                "title": chunk.title,
+                "keywords": json.dumps(chunk.keywords),
+                "named_entities": json.dumps(chunk.named_entities),
+                "timestamp_range": chunk.timestamp_range,
+                "entropy": self.entropy(chunk.content),
+            },
+        })
+
+    print(f"[VectorDB] Upserting {len(vectors)} vectors")
+
+    try:
+        response = self.index.upsert(vectors=vectors, namespace="chunks")
+        print(f"[VectorDB] Upsert successful: {response}")
+
+    except Exception as e:
+        print(f"[VectorDB] Upsert failed: {e}")
+        raise
     def pick_chunks(
         self,
         prompt: str,
