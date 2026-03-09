@@ -241,10 +241,13 @@ Please acknowledge that you have read and understood this transcript.
             # Generate answer using chunks and prompt-answer pairs as context
             answer = self._generate_answer(question, chunks, pa_pairs)
             
+            # Store chunks in vector database
+            self.vector_db.vectorize_chunks(chunks)
+
             # Record usage
             for chunk in chunks:
-                self.usage_cache.update_usage(chunk.chunk_id)
-            
+             self.usage_cache.update_usage(chunk.chunk_id)
+
             # Store this Q&A pair with chunk information for future reference
             self._store_qa_pair_with_chunks(question, answer, chunks)
             
